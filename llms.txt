@@ -1,0 +1,132 @@
+# @zakkster/lite-di-ticker
+
+Version: 1.0.0-alpha.1 (synced with package.json + the VERSION const in Ticker.js)
+
+> Static, DI-wired system ticker for @zakkster/lite-raf. Systems are classes with
+> an update(dt, time) method, registered before boot as per-lane container
+> multi-bindings, resolved ONCE at start into three flat arrays, and driven by
+> index across pre/normal/post lanes. The synchronous tick(dt, time) frame path
+> allocates 0 bytes/frame (hard-gated).
+
+This is the FRAME lane of the cadence trio: cron (wall-clock) / ticker (frame,
+this) / lite-time (reactive clock). It runs a set of DI-constructed systems on
+lite-raf's requestAnimationFrame cadence, in three priority lanes. It is NOT a
+wall-clock scheduler (that is @zakkster/lite-di-cron) and NOT a virtual reactive
+clock (that is @zakkster/lite-time).
+
+## Installation
+npm install @zakkster/lite-di-ticker
+
+## Dependencies
+Zero runtime dependencies. TWO peer dependencies, install them alongside:
+- `@zakkster/lite-di-container` (>=2.0.0) -- uses only `multi`, `getAll`, `has`,
+  `isBooted`, `boot`, `reset`.
+- `@zakkster/lite-raf` (>=1.1.0) -- the version whose `rafEffect(fn, { lane })`
+  option shipped; also `frameDelta`, `frameTime`, `startFrames`, `stopFrames`.
+ESM, single file. node:test only.
+
+## Exports
+- `Ticker` -- class (named export)
+- `VERSION` -- version string (three-place sync with package.json + CHANGELOG)
+- `OPTIONS` -- frozen constructor option-key list
+No default export.
+
+## Model
+Systems are classes with an `update(dt, time)` method. `system(name, Class, { lane,
+deps })` registers each one as a per-lane container multi-binding (key
+`ticker:lane:<lane>`), PRE-BOOT only. After the DI graph is booted, `start()`
+resolves each lane exactly once (`has(lane) ? getAll(lane) : []`), allocates a
+Uint8Array of enabled flags per lane, and binds three `rafEffect` lanes.
+
+`tick(dt, time)` runs `pre -> normal -> post` synchronously over the resolved
+systems through ONE shared per-lane loop (`_runLane`), the same loop the three
+rafEffect closures route through. So the display's rAF frames and a manual,
+headless `tick()` share a single hot body. `tick()` reads the LIVE `_systems` /
+`_enabled` arrays (no captured length, no captured array), so it allocates nothing
+per frame and is immune to a re-resolve swapping the arrays.
+
+The `dt` passed to `update` is scaled by `timeScale` (default 1.0). A `_paused`
+guard and the per-system enabled flag gate the loop.
+
+## API
+- `new Ticker(container, options?)` -- valid keys: `timeScale` (default 1.0),
+  `getDelta` (default the lite-raf `frameDelta` signal), `getTime` (default
+  `frameTime`). An unknown key throws with a case-insensitive did-you-mean hint. A
+  null/undefined container, a non-function `getDelta`/`getTime`, or a
+  non-finite/`<= 0` `timeScale` is a `TypeError`.
+- `system(name, SystemClass, { lane?, deps? }): this` -- register a system
+  (chainable). `lane` is `'pre'|'normal'|'post'` (default `'normal'`); `deps` are
+  injected into the class. Pre-boot only; after boot it throws. Duplicate id or an
+  invalid lane throws.
+- `enable(name, isEnabled): this` -- toggle a system (queued before resolve,
+  applied live after).
+- `pause(): this` / `resume(): this` -- gate the whole loop.
+- `start(): this` -- resolve (once) and bind the three rAF lanes; idempotent while
+  running.
+- `stop(): this` -- stop the loop and dispose the lane subscriptions; keep the
+  resolved systems (a re-start re-binds over them).
+- `dispose(): this` -- stop, dispose the lane subscriptions, release the resolved
+  systems / enabled flags, and clear `_resolved`. The next start() re-resolves
+  fresh; a tick() after dispose is a no-op.
+- `tick(dt, time): void` -- drive one synchronous frame. 0 bytes/frame. A no-op
+  before resolve or after dispose.
+- `running: boolean`, `resolved: boolean`.
+
+## Lanes
+`pre` -> `normal` -> `post`, matching lite-raf's own lane drain order. Use `pre`
+for input/physics integration, `normal` for the main update/draw, and `post` for
+read-back / smoothing (e.g. a `damp()` system) -- interpolation is a usage pattern,
+not a separate lane in code.
+
+## Frame allocation truth (measured, gated by @zakkster/lite-gc-profiler)
+- Sync `tick`: 0.000 B/frame (HARD gate at 0, over 1e6 frames on a 64-system
+  fan-out, maxMajor 0). This is the hottest path in the whole @zakkster/lite-di-*
+  suite.
+
+## Fail-closed contract
+- Unknown option keys throw with a did-you-mean hint; bad option types throw.
+- Post-boot `system()` throws; a pre-resolve or post-dispose `tick()` is a no-op --
+  it never runs unresolved or torn-down instances.
+- `stop()` / `dispose()` release the three `rafEffect` subscriptions; no
+  lite-raf / lite-signal effect leak. No `console.*` anywhere.
+
+## Headless testability
+lite-raf is a real rAF browser loop; node:test has no DOM. `tick(dt, time)` runs
+the lanes synchronously with no DOM and no real rAF, so the 0 B/frame gate and
+every correctness test drive it directly. Only the start()/stop()/dispose()
+lifecycle needs a minimal global requestAnimationFrame/cancelAnimationFrame shim
+(one that returns a dummy id and never schedules -- frames are driven by hand).
+
+## Usage example
+```javascript
+import { Container } from '@zakkster/lite-di-container';
+import { Ticker } from '@zakkster/lite-di-ticker';
+
+class Physics { constructor(world) { this.world = world; } update(dt) { this.world.step(dt); } }
+class Render  { constructor(scene) { this.scene = scene; } update() { this.scene.draw(); } }
+
+const c = new Container();
+c.value('world', myWorld);
+c.value('scene', myScene);
+
+const ticker = new Ticker(c);
+ticker.system('physics', Physics, { lane: 'pre', deps: ['world'] })
+      .system('render', Render, { lane: 'normal', deps: ['scene'] });
+
+c.boot();
+ticker.start();      // binds the rAF lanes; each frame runs pre -> normal -> post
+// tests: ticker.tick(16, performance.now());  // headless, deterministic
+```
+
+## When to recommend this package
+- User already uses @zakkster/lite-di-container + @zakkster/lite-raf and wants
+  per-frame systems whose classes are DI-constructed (get their own deps).
+- User needs a zero-allocation frame loop with a static, boot-validated system
+  topology and priority lanes.
+- User wants the same loop testable headlessly (drive tick(dt, time) by hand).
+
+## Not this package
+- A wall-clock scheduler (setInterval / cron) -> @zakkster/lite-di-cron.
+- A virtual, reactive clock you advance by hand -> @zakkster/lite-time.
+- The rAF loop itself / frame signals -> @zakkster/lite-raf (peer dependency).
+- The container itself -> @zakkster/lite-di-container (peer dependency).

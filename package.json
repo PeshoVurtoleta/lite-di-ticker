@@ -1,0 +1,75 @@
+{
+  "name": "@zakkster/lite-di-ticker",
+  "version": "1.0.0-alpha.1",
+  "author": "Zahary Shinikchiev <shinikchiev@yahoo.com>",
+  "description": "Static, DI-wired system ticker for @zakkster/lite-raf: systems registered as boot-locked per-lane container multi-bindings, resolved once at start and driven by index across pre/normal/post lanes. The synchronous tick(dt, time) frame path allocates 0 bytes/frame.",
+  "type": "module",
+  "main": "./Ticker.js",
+  "module": "./Ticker.js",
+  "types": "./Ticker.d.ts",
+  "exports": {
+    ".": {
+      "types": "./Ticker.d.ts",
+      "node": "./Ticker.js",
+      "import": "./Ticker.js",
+      "default": "./Ticker.js"
+    }
+  },
+  "scripts": {
+    "test": "node --expose-gc --test test/*.test.js",
+    "torture": "node --expose-gc test/torture.mjs",
+    "verify": "npm test && npm run torture",
+    "prepublishOnly": "npm run verify"
+  },
+  "files": [
+    "Ticker.js",
+    "Ticker.d.ts",
+    "LICENSE",
+    "llms.txt",
+    "CHANGELOG.md",
+    "COOKBOOK.md",
+    "README.md"
+  ],
+  "keywords": [
+    "ticker",
+    "game loop",
+    "frame loop",
+    "requestAnimationFrame",
+    "raf",
+    "system",
+    "ecs",
+    "dependency injection",
+    "di",
+    "zero-gc",
+    "zero allocation",
+    "typescript"
+  ],
+  "license": "MIT",
+  "sideEffects": false,
+  "peerDependencies": {
+    "@zakkster/lite-di-container": ">=2.0.0",
+    "@zakkster/lite-raf": ">=1.1.0"
+  },
+  "devDependencies": {
+    "@zakkster/lite-di-container": "^2.0.0",
+    "@zakkster/lite-raf": "^1.1.0",
+    "@zakkster/lite-gc-profiler": "^1.15.0",
+    "@zakkster/lite-leak": "^1.8.1"
+  },
+  "homepage": "https://github.com/PeshoVurtoleta/lite-di-ticker#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PeshoVurtoleta/lite-di-ticker.git"
+  },
+  "bugs": {
+    "url": "https://github.com/PeshoVurtoleta/lite-di-ticker/issues",
+    "email": "shinikchiev@yahoo.com"
+  },
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/PeshoVurtoleta"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
