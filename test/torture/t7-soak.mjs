@@ -1,33 +1,56 @@
 /**
- * T7 -- soak and retention (A5).
+ * T7 -- soak and retention (A5). The AUTHORITY is FINALIZATION, not a counter trick.
  *
- * Phase 1: 500 start/dispose cycles. Each cycle registers systems on a FRESH
- * container + ticker, boots, starts, ticks, then dispose()s the ticker (which must
- * dispose the three rafEffect subscriptions -- no lite-raf/lite-signal effect
- * leak) and shuts the container down. A per-cycle external resource is tracked with
- * lite-leak and drained; tracker.size() must return to 0 with a clean audit, and
- * peak heapUsed stays within 2x the post-warmup baseline. If dispose() failed to
- * release the lane closures, the lite-signal registry would accrete a growing set
- * of live effects across 500 cycles and the heap bound would trip.
+ * Phase 1: 500 start/dispose cycles. Each cycle registers systems on a FRESH container +
+ * ticker, boots, starts, ticks, then dispose()s the ticker (which must dispose the three
+ * rafEffect subscriptions -- no lite-raf/lite-signal effect leak) and shuts the container
+ * down. The TICKER is then tracked with lite-leak WITHOUT untracking it (cleanup NOOP +
+ * numeric tag capture NOTHING, so the ticker is held only WEAKLY). After the loop we
+ * settle HARD (>= 10 gc()+tick passes) and assert the finalization residual
+ * tracker.size() <= RES = max(16, CYCLES/1000): a ticker that was really released is
+ * collected (size--), one that leaked is not. If dispose() failed to release the lane
+ * closures, the lite-signal registry would keep the ticker's effects live and the ticker
+ * would NOT finalize -- the residual would climb -- and the secondary heap backstop would
+ * also grow.
+ *
+ * (An earlier track+immediate-untrack asserted size()===0 -- a VACUOUS TAUTOLOGY:
+ * unregister decrements the live counter synchronously, netting to 0 every cycle even if
+ * the ticker were retained forever, and it tracked a throwaway {cycle} object rather than
+ * the ticker. Fixed here per the promotion-ladder gate 2 -- a retention gate must FAIL on
+ * a retained object.)
  *
  * Phase 2: a single long-lived ticker drives 1e6 frames under a GcProfiler window.
  * maxMajor <= 0 over the soak: the frame loop accretes nothing per frame.
  *
- * lite-leak's held-value contract: neither the cleanup closure nor the tag may
- * close over the tracked target, or finalization is defeated and the witness
- * reports a false clean.
+ * DI_TORTURE_BREAK=1 retains each ticker in a module sink -> size() stays ~CYCLES and
+ * BLOWS RES, tripping the residual gate DIRECTLY. (Whole-suite control; in a full run an
+ * earlier tier may trip first -- prove the soak in isolation:
+ * DI_TORTURE_BREAK=1 node --expose-gc -e "import('./test/torture/t7-soak.mjs').then(m=>m.run())".)
  */
 
 import { Container } from '@zakkster/lite-di-container';
 import { createLeakTracker } from '@zakkster/lite-leak';
 import { GcProfiler, checkNoGc } from '@zakkster/lite-gc-profiler';
 import { Ticker } from '../../Ticker.js';
-import { check, STATS, installRafShim } from './harness.mjs';
+import { check, BREAK, STATS, installRafShim } from './harness.mjs';
 
 const CYCLES = 500;         // >= 500 (A5)
 const SOAK_FRAMES = 1000000; // 1e6
+/** AUTHORITY residual ceiling. Clean leaves single digits; a real leak leaves ~CYCLES. */
+const RES = Math.max(16, (CYCLES / 1000) | 0); // 16
 const NOOP = function () {};
 const src = (v) => () => v;
+
+/** BREAK: retains each ticker so it can NEVER be finalized -> size() stays ~CYCLES. */
+const sink = [];
+
+/** Hard settle: run FinalizationRegistry callbacks to ground before reading size(). */
+async function settleHard() {
+    for (let i = 0; i < 10; i++) {
+        globalThis.gc();
+        await new Promise((r) => setTimeout(r, 15));
+    }
+}
 
 export async function run() {
     installRafShim();
@@ -39,7 +62,6 @@ export async function run() {
 
     globalThis.gc();
     const heapBaseline = process.memoryUsage().heapUsed;
-    let heapPeak = heapBaseline;
 
     // ---- Phase 1: start/dispose cycles (A5) ---------------------------------
     for (let cyc = 0; cyc < CYCLES; cyc++) {
@@ -63,31 +85,32 @@ export async function run() {
         t.tick(16, 1);
         check(calls === 3, () => `T7.cycle: cycle ${cyc} tick after dispose ran stale (${calls})`);
 
-        // Track a per-cycle external resource. cleanup/tag must NOT close over it.
-        const h = tracker.track({ cycle: cyc }, NOOP, cyc);
-
         await c.shutdown();
-        tracker.untrack(h);
 
-        if ((cyc & 63) === 0) {
-            globalThis.gc();
-            const used = process.memoryUsage().heapUsed;
-            if (used > heapPeak) heapPeak = used;
-        }
+        // AUTHORITY: track the TICKER without untracking; finalization decides its fate.
+        // Neither NOOP nor the numeric tag closes over the ticker (held-value contract).
+        // A dispose() that leaked its rafEffect subscriptions would keep the ticker live.
+        tracker.track(t, NOOP, cyc);
+        if (BREAK) sink.push(t); // pin -> can NEVER be finalized -> size() stays high.
     }
 
-    globalThis.gc();
-    const finalUsed = process.memoryUsage().heapUsed;
-    if (finalUsed > heapPeak) heapPeak = finalUsed;
-
-    check(tracker.size() === 0, () => `T7: lite-leak tracker leaked ${tracker.size()} resources`);
+    await settleHard();
+    const residual = tracker.size();
     const findings = tracker.audit();
-    STATS.leakSize = tracker.size();
-    STATS.leakTarget = 0;
+    STATS.leakSize = residual;
+    STATS.leakTarget = RES;
     STATS.findings = findings.length;
+
     check(findings.length === 0, () => `T7: lite-leak reported ${findings.length} findings`);
-    check(heapPeak <= 2 * heapBaseline,
-        () => `T7: peak heap ${(heapPeak / 1024).toFixed(0)} KB > 2x baseline ${(heapBaseline / 1024).toFixed(0)} KB`);
+    // AUTHORITY: finalization residual. A real leak (undisposed effects) leaves ~CYCLES.
+    check(residual <= RES,
+        () => `T7: AUTHORITY finalization residual size()=${residual} > ${RES} -- a ticker outlived its dispose/shutdown`);
+
+    // SECONDARY (NOT the authority): coarse one-time-growth backstop.
+    globalThis.gc();
+    const phase1Delta = process.memoryUsage().heapUsed - heapBaseline;
+    check(phase1Delta < 2 * 1024 * 1024,
+        () => `T7.heap: (secondary) phase-1 heap delta ${(phase1Delta / 1024).toFixed(1)} KB >= 2048 KB`);
 
     // ---- Phase 2: 1e6-frame major-count soak --------------------------------
     const c2 = new Container();
@@ -133,6 +156,6 @@ export async function run() {
 
     process.stderr.write('T7 soak: ' + CYCLES + ' start/dispose cycles clean + ' + SOAK_FRAMES +
         ' frames major=' + sgc.gc.major + ' minor=' + sgc.gc.minor +
-        ' | leak size=' + tracker.size() + ' peak=' + (heapPeak / 1024).toFixed(0) +
-        ' KB baseline=' + (heapBaseline / 1024).toFixed(0) + ' KB (fires=' + fires + ')\n');
+        ' | AUTHORITY residual size()=' + residual + '/' + RES +
+        ' | (secondary) phase-1 heap delta=' + (phase1Delta / 1024).toFixed(1) + ' KB (fires=' + fires + ')\n');
 }
