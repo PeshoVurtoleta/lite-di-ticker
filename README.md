@@ -328,7 +328,17 @@ Numbers reproduce with `node --expose-gc test/torture.mjs` (gated by
   fan-out (maxMajor 0), T7 soak (500 start/dispose cycles, lite-leak size 0, peak
   <= 2x baseline, + a 1e6-frame `maxMajor<=0` soak), T9 controls (each gate proven
   able to fail: `DI_ASCII_BREAK`, `DI_ALLOC_BREAK`, `DI_TORTURE_BREAK`).
-- `npm run verify` -- both, in order. `prepublishOnly` runs `verify`.
+- `npm run example` -- [`examples/frame-loop.mjs`](examples/frame-loop.mjs): a shipped,
+  self-verifying reference consumer. A headless frame loop with DI-constructed systems
+  across the pre / normal / post lanes, driven DETERMINISTICALLY by hand-called
+  `tick(dt, time)` (a capturing rAF shim lets the lifecycle bind). It asserts the exact
+  lane order and `timeScale` scaling, the live `timeScale` setter, `getDelta`/`getTime`
+  injection driven through one real captured rAF frame, `pause`/`enable` gating, the
+  `start`/`stop`/`dispose` lifecycle (stop drops the resolution; a re-start re-resolves and
+  the enable toggle survives), the no-op `tick` before resolve / after dispose, and the
+  fail-closed construction + topology guards -- all with `node:assert`, so a broken
+  contract exits non-zero. It is the downstream proof that the 1.0.0 API works in anger.
+- `npm run verify` -- all three, in order. `prepublishOnly` runs `verify`.
 
 ## What this is not
 
