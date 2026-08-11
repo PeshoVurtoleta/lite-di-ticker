@@ -69,7 +69,7 @@ export declare class Ticker {
     /** Resolve the systems (once) and bind the three rAF lanes. Idempotent while running. */
     start(): this;
 
-    /** Stop the rAF loop and dispose the lane subscriptions; keep the resolved systems. */
+    /** Stop the rAF loop and dispose the lane subscriptions, then DROP the resolution (a re-start re-resolves fresh; a container torn down between stop() and start() is never re-bound). Enabled flags and registrations are kept. */
     stop(): this;
 
     /**

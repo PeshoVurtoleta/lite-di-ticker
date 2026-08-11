@@ -1,6 +1,6 @@
 {
   "name": "@zakkster/lite-di-ticker",
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.0",
   "author": "Zahary Shinikchiev <shinikchiev@yahoo.com>",
   "description": "Static, DI-wired system ticker for @zakkster/lite-raf: systems registered as boot-locked per-lane container multi-bindings, resolved once at start and driven by index across pre/normal/post lanes. The synchronous tick(dt, time) frame path allocates 0 bytes/frame.",
   "type": "module",

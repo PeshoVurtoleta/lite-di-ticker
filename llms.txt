@@ -1,6 +1,6 @@
 # @zakkster/lite-di-ticker
 
-Version: 1.0.0-alpha.1 (synced with package.json + the VERSION const in Ticker.js)
+Version: 1.0.0 (synced with package.json + the VERSION const in Ticker.js)
 
 > Static, DI-wired system ticker for @zakkster/lite-raf. Systems are classes with
 > an update(dt, time) method, registered before boot as per-lane container
@@ -63,8 +63,12 @@ guard and the per-system enabled flag gate the loop.
 - `pause(): this` / `resume(): this` -- gate the whole loop.
 - `start(): this` -- resolve (once) and bind the three rAF lanes; idempotent while
   running.
-- `stop(): this` -- stop the loop and dispose the lane subscriptions; keep the
-  resolved systems (a re-start re-binds over them).
+- `stop(): this` -- stop the loop and dispose the lane subscriptions, then DROP
+  the resolution: the next start() re-resolves fresh from the container's CURRENT
+  state, so a container torn down between stop() and start() is never re-bound
+  (the D2 fail-closed guard -- a resolution never survives a stop() as an
+  unverified assumption). Enabled flags are re-queued by name and registrations
+  are kept, so a re-start on an UNCHANGED container is transparent.
 - `dispose(): this` -- stop, dispose the lane subscriptions, release the resolved
   systems / enabled flags, and clear `_resolved`. The next start() re-resolves
   fresh; a tick() after dispose is a no-op.

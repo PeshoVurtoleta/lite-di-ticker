@@ -23,7 +23,7 @@ export async function run() {
 
     // -- Law 0: VERSION + OPTIONS are the three-place-synced, frozen surface ----
     {
-        check(VERSION === '1.0.0-alpha.1', () => 'T0.version: VERSION is ' + VERSION);
+        check(VERSION === '1.0.0', () => 'T0.version: VERSION is ' + VERSION);
         check(Object.isFrozen(OPTIONS), () => 'T0.options: OPTIONS is not frozen');
     }
 

@@ -22,7 +22,7 @@ const src = (v) => () => v;
 
 test('VERSION is a three-place-synced string', () => {
     assert.equal(typeof VERSION, 'string');
-    assert.equal(VERSION, '1.0.0-alpha.1');
+    assert.equal(VERSION, '1.0.0');
 });
 
 test('OPTIONS is frozen', () => {

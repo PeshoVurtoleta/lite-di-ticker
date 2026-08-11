@@ -5,6 +5,64 @@ follows Keep a Changelog; the project uses semantic versioning. The version is
 synced in three places at once: `package.json`, the `VERSION` const in `Ticker.js`,
 and this file's top entry.
 
+## [1.0.0] - 2026-08-11
+
+Promotion to stable. The public surface is frozen exactly as shipped at
+`1.0.0-alpha.1` -- the `Ticker` class (`system`, `enable`, `pause`, `resume`,
+`start`, `stop`, `dispose`, `tick`, the `running` / `resolved` getters and the
+`timeScale` accessor), plus `VERSION` and the frozen `OPTIONS`. No exports added or
+removed. One documentation correction (below) aligns the `stop()` contract with the
+code before the API freezes.
+
+### Fixed
+- The `stop()` contract is corrected to DOCS-FOLLOW-CODE. `llms.txt` and
+  `Ticker.d.ts` described `stop()` as "keep the resolved systems (a re-start
+  re-binds over them)", but the code has always DROPPED the resolution on `stop()`
+  -- deliberately, as its own rationale states: a resolution must never survive a
+  `stop()` as an unverified assumption, else a container torn down between `stop()`
+  and the next `start()` would re-bind and tick TORN-DOWN instances (the D2 hazard).
+  The docs now match the code: `stop()` drops the resolution and the next `start()`
+  re-resolves fresh from the container's CURRENT state; enabled flags are re-queued
+  by name and registrations are kept, so a re-start on an UNCHANGED container is
+  transparent. `README.md` already described the drop; only `llms.txt` and the
+  `.d.ts` carried the stale wording. No code change -- the fail-closed behavior was
+  already correct.
+
+### Changed
+- The retention gate is now a real finalization residual, not a `size() === 0`
+  tautology. The soak tracks each start/dispose cycle WITHOUT untracking, settles
+  hard, and asserts the finalization residual stays within a fixed ceiling
+  (`size() <= 16`) that does NOT scale with cycle count -- so a per-cycle leak trips
+  it directly, not merely a heap backstop. Behavior unchanged; this is the gate that
+  now PROVES leak-freedom.
+
+### Proven
+- Downstream consumer: `examples/frame-loop.mjs`, a self-verifying reference app
+  that boots a real container, registers systems across the `pre` / `normal` /
+  `post` lanes with real DI deps, drives frames by hand, and asserts lane order,
+  enable/pause gating, `timeScale`, and the post-dispose no-op with `node:assert`.
+  `npm run example` is a hard gate folded into `verify` / `prepublishOnly`.
+- `node --expose-gc test/torture.mjs`: sync `tick` measures 0.000 B/frame over
+  1,000,000 frames on a 64-system fan-out (`maxMajor` 0); a 500-cycle start/dispose
+  soak plus a 1,000,000-frame run leave the finalization residual within the ceiling
+  (this run `size() 1/16`), `gc major=0 minor=0`. The `DI_ALLOC_BREAK` (per-frame
+  alloc) and `DI_TORTURE_BREAK` (whole-suite) controls plus the ASCII-source gate
+  each force a non-zero exit.
+- `node:test`: 54/54 pass.
+
+### API frozen at 1.0.0
+The public surface is exactly the `Ticker` class, `VERSION`, and `OPTIONS`.
+Deliberately NOT included -- any would be a post-1.0.0 (1.1) change, never a 1.0.x
+slip:
+- NOT a wall-clock scheduler (`setInterval` / cron cadence) -- that is
+  `@zakkster/lite-di-cron`; this is a display-frame loop.
+- NOT a virtual, reactive clock -- that is `@zakkster/lite-time`.
+- NOT a fixed-timestep simulator -- run your own accumulator in a `pre`-lane system.
+- NOT the rAF loop itself -- the frame clock and lanes live in `@zakkster/lite-raf`
+  (peer); NOT the container (peer).
+- No dynamic post-boot registration and no lane sugar -- the topology is static and
+  boot-locked; `system()` after boot throws.
+
 ## [1.0.0-alpha.1] - 2026-08-10
 
 First scoped release. A frame-loop counterpart to `@zakkster/lite-di-cron`, built
@@ -70,4 +128,5 @@ on the shipped `@zakkster/lite-di-container` v2.0.0 surface (`multi`, `getAll`,
 - ASCII-only source; zero runtime dependencies (the container and lite-raf are peer
   dependencies, not bundled).
 
+[1.0.0]: https://www.npmjs.com/package/@zakkster/lite-di-ticker
 [1.0.0-alpha.1]: https://www.npmjs.com/package/@zakkster/lite-di-ticker
